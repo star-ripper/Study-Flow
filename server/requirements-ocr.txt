@@ -1,0 +1,5 @@
+pix2text[multilingual]==1.1.7
+transformers<4.56.0
+rapidocr==3.9.2
+optimum==2.0.0
+optimum-onnx==0.0.3

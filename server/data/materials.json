@@ -1,0 +1,8 @@
+[
+  { "id": 1, "subjectId": 1, "title": "Stacks and Queues Summary", "type": "Notes", "uploader": "Ayesha", "description": "LIFO and FIFO basics with array and linked list implementations." },
+  { "id": 2, "subjectId": 1, "title": "AVL Tree Rotations", "type": "Notes", "uploader": "Hamza", "description": "Single and double rotations with worked examples." },
+  { "id": 3, "subjectId": 1, "title": "Data Structures Midterm 2025", "type": "Past Paper", "uploader": "Sara", "description": "Complete midterm paper with marking scheme." },
+  { "id": 4, "subjectId": 1, "title": "Heap Sort Walkthrough", "type": "Notes", "uploader": "Bilal", "description": "Building a max heap and sorting step by step." },
+  { "id": 5, "subjectId": 2, "title": "Probability Rules Cheat Sheet", "type": "Notes", "uploader": "Zainab", "description": "Addition, multiplication and Bayes rule on one page." },
+  { "id": 6, "subjectId": 2, "title": "Statistics Final 2024", "type": "Past Paper", "uploader": "Usman", "description": "Final paper covering distributions and hypothesis tests." }
+]

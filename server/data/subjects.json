@@ -1,0 +1,11 @@
+[
+  { "id": 1, "name": "Data Structures", "topics": [
+    { "id": 101, "name": "Stacks and Queues" },
+    { "id": 102, "name": "Trees" },
+    { "id": 103, "name": "Heaps" }
+  ] },
+  { "id": 2, "name": "Probability and Statistics", "topics": [
+    { "id": 201, "name": "Basic Probability" },
+    { "id": 202, "name": "Distributions" }
+  ] }
+]
