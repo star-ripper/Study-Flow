@@ -120,7 +120,7 @@ export default function IntermediateGuide({ user, onAuthRequired }) {
     try {
       const result = await apiRequest(`/api/intermediate/study-packs/${pack.id}/questions/${questionIndex}/check`, {
         method: "POST",
-        body: JSON.stringify({ choice })
+        body: JSON.stringify({ choice, sourceType: pack.sourceType })
       });
       setAnswers((current) => ({ ...current, [answerKey]: { choice, ...result } }));
     } catch (requestError) {
@@ -165,6 +165,9 @@ export default function IntermediateGuide({ user, onAuthRequired }) {
         <h2 className="mt-1 text-2xl font-bold text-slate-900">Intermediate Help Guide</h2>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-700">
           Find and share study notes, past papers, and other learning resources. Select a board, class, group, or subject to narrow the library.
+        </p>
+        <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-600">
+          Approved uploaded PDFs with selectable text can be used to generate shared AI study packs directly. Scanned or image-only PDFs need administrator-run Scientific OCR with every page verified first. Extracted text is sent to Groq; the original PDF is not.
         </p>
       </div>
 
@@ -247,7 +250,7 @@ export default function IntermediateGuide({ user, onAuthRequired }) {
                         {item.studyPackStatus === "generating" ? "Generating..." : generatingId === item.id ? "Generating..." : item.studyPackStatus === "failed" ? "Retry study pack" : user ? "Generate shared study pack" : "Log in to generate study pack"}
                       </button>
                     )}
-                    {item.studyPackStatus === "ready" && <p className="mt-1 text-xs text-slate-500">Administrator-verified OCR is ready. Generation uses the server's Groq configuration.</p>}
+                    {item.studyPackStatus === "ready" && item.canGenerateTextStudyPack && <p className="mt-1 text-xs text-slate-500">Uses selectable PDF text when available; scanned PDFs require verified OCR.</p>}
                   </div>
                 )}
               </article>
@@ -386,7 +389,7 @@ export default function IntermediateGuide({ user, onAuthRequired }) {
             </div>
           </form>
         )}
-        <p className="mt-4 text-xs text-slate-500">Scanned PDFs and page photos can be shared as files. After approval, an administrator can run Scientific OCR; once every page is verified, a signed-in user can generate a study pack for everyone.</p>
+        <p className="mt-4 text-xs text-slate-500">Uploaded PDFs with selectable text can be used for shared AI study packs after approval. Scanned PDFs and page photos can be shared too; an administrator can run Scientific OCR and verify the results before study-pack generation. Extracted text, not the original PDF, is sent to Groq in the searchable-PDF path.</p>
       </div>
     </section>
   );

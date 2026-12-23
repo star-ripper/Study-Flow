@@ -12,6 +12,8 @@ const crypto = require("crypto");
 const multer = require("multer");
 const ocrProvider = require("./ocr/pix2text.js");
 const groqProvider = require("./ai/groq.js");
+const pdfTextProvider = require("./ai/pdf-text.js");
+const studyPackResponse = require("./ai/study-pack-response.js");
 
 const load = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, "data", name), "utf8"));
 const subjects = load("subjects.json");
@@ -188,6 +190,17 @@ const learningContentSchema = new mongoose.Schema({
 }, { timestamps: true });
 learningContentSchema.index({ materialId: 1, createdAt: -1 });
 
+const pdfStudyPackSchema = new mongoose.Schema({
+  materialId: { type: mongoose.Schema.Types.ObjectId, ref: "Material", required: true },
+  materialVersion: { type: Date, required: true },
+  status: { type: String, enum: ["generating", "completed", "failed"], required: true },
+  error: { type: String, default: "", maxlength: 1500 },
+  content: { type: mongoose.Schema.Types.Mixed, default: null },
+  model: { type: String, default: "", maxlength: 100 },
+  generatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true }
+}, { timestamps: true });
+pdfStudyPackSchema.index({ materialId: 1, materialVersion: 1 }, { unique: true });
+
 const subjectSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
   name: { type: String, required: true, trim: true, maxlength: 100 },
@@ -202,6 +215,7 @@ const Material = mongoose.model("Material", materialSchema);
 const OcrJob = mongoose.model("OcrJob", ocrJobSchema);
 const OcrPage = mongoose.model("OcrPage", ocrPageSchema);
 const LearningContent = mongoose.model("LearningContent", learningContentSchema);
+const PdfStudyPack = mongoose.model("PdfStudyPack", pdfStudyPackSchema);
 const Subject = mongoose.model("Subject", subjectSchema);
 
 const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
@@ -210,6 +224,9 @@ const toPositiveInt = (value, fallback) => {
   return Number.isInteger(number) && number > 0 ? number : fallback;
 };
 const findSubject = (id) => subjects.find((subject) => subject.id === Number(id));
+const isUploadedPdf = (material) => Boolean(
+  material?.storedFileName && path.extname(material.storedFileName).toLowerCase() === ".pdf"
+);
 const publicUser = (user) => ({
   id: user._id.toString(),
   name: user.name,
@@ -232,6 +249,7 @@ const materialView = (material, includeOwner = false) => ({
   description: material.description,
   resourceUrl: material.storedFileName ? `/api/materials/${material._id}/file` : material.resourceUrl || "",
   fileName: material.fileName || "",
+  canGenerateTextStudyPack: isUploadedPdf(material),
   status: material.status,
   rejectionReason: material.rejectionReason || "",
   subjectName: material.module === "pakistan-intermediate"
@@ -245,24 +263,121 @@ const materialView = (material, includeOwner = false) => ({
   } : {})
 });
 
-const learningContentView = (content, material) => ({
-  id: content._id.toString(),
-  materialId: content.materialId.toString(),
-  title: content.title,
-  summary: content.summary,
-  sections: content.sections,
-  keyPoints: content.keyPoints,
-  questions: content.questions,
-  createdAt: content.createdAt,
-  material: material ? {
-    title: material.title,
-    board: material.board,
-    grade: material.grade,
-    subject: material.subject,
-    chapter: material.chapter,
-    topic: material.topic
-  } : undefined
-});
+const learningContentView = (content, material, sourceType = "ocr") => {
+  const generated = content.content || content;
+  return {
+    id: content._id.toString(),
+    materialId: content.materialId.toString(),
+    sourceType,
+    title: generated.title,
+    summary: generated.summary,
+    sections: generated.sections,
+    keyPoints: generated.keyPoints,
+    questions: studyPackResponse.publicQuestions(generated.questions),
+    createdAt: content.createdAt,
+    material: material ? {
+      title: material.title,
+      board: material.board,
+      grade: material.grade,
+      subject: material.subject,
+      chapter: material.chapter,
+      topic: material.topic
+    } : undefined
+  };
+};
+
+const requestError = (message, statusCode) => Object.assign(new Error(message), { statusCode });
+
+const claimPdfStudyPack = async (material, user) => {
+  const source = { materialId: material._id, materialVersion: material.updatedAt };
+  const existing = await PdfStudyPack.findOne(source);
+  if (existing?.status === "completed") return { pack: existing, isExisting: true };
+  if (existing?.status === "generating") {
+    throw requestError("Study content for this PDF is already being generated. Refresh shortly.", 409);
+  }
+  if (existing?.status === "failed") {
+    const claimed = await PdfStudyPack.findOneAndUpdate(
+      { _id: existing._id, status: "failed" },
+      { $set: { status: "generating", error: "", generatedBy: user._id } },
+      { new: true }
+    );
+    if (!claimed) {
+      throw requestError("Study content for this PDF is already being generated. Refresh shortly.", 409);
+    }
+    return { pack: claimed, isExisting: false };
+  }
+
+  try {
+    const pack = await PdfStudyPack.create({
+      ...source,
+      status: "generating",
+      generatedBy: user._id
+    });
+    return { pack, isExisting: false };
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const latest = await PdfStudyPack.findOne(source);
+    if (latest?.status === "completed") return { pack: latest, isExisting: true };
+    throw requestError("Study content for this PDF is already being generated. Refresh shortly.", 409);
+  }
+};
+
+const generatePdfStudyPack = async (material, user) => {
+  const { pack, isExisting } = await claimPdfStudyPack(material, user);
+  if (isExisting) return { pack, created: false };
+
+  try {
+    const storedFileName = path.basename(material.storedFileName || "");
+    if (!storedFileName || storedFileName !== material.storedFileName || path.extname(storedFileName).toLowerCase() !== ".pdf") {
+      throw requestError("Study packs from PDF text are only available for uploaded PDFs.", 422);
+    }
+    const sourcePath = path.join(uploadsDirectory, storedFileName);
+    const fileStats = await fs.promises.stat(sourcePath);
+    if (fileStats.size > 20 * 1024 * 1024) {
+      throw requestError("This PDF is larger than the 20 MB upload limit.", 413);
+    }
+    const pdfBytes = await fs.promises.readFile(sourcePath);
+    const { sourceText } = await pdfTextProvider.extractPdfText(pdfBytes);
+    const generated = await groqProvider.generateLearningContent({
+      sourceText,
+      metadata: {
+        board: material.board,
+        class: material.grade,
+        subject: material.subject,
+        chapter: material.chapter,
+        topic: material.topic
+      }
+    });
+
+    const stillCurrent = await Material.exists({
+      _id: material._id,
+      module: "pakistan-intermediate",
+      status: "approved",
+      storedFileName,
+      updatedAt: material.updatedAt
+    });
+    if (!stillCurrent) {
+      throw requestError("This PDF changed during generation. Refresh and use its current approved version.", 409);
+    }
+
+    pack.content = generated;
+    pack.model = process.env.GROQ_MODEL?.trim() || groqProvider.DEFAULT_MODEL;
+    pack.status = "completed";
+    pack.error = "";
+    await pack.save();
+    return { pack, created: true };
+  } catch (error) {
+    if (error.code === "NO_SELECTABLE_PDF_TEXT") {
+      await PdfStudyPack.deleteOne({ _id: pack._id, status: "generating" });
+    } else {
+      await PdfStudyPack.updateOne(
+        { _id: pack._id, status: "generating" },
+        { $set: { status: "failed", error: error.message.slice(0, 1500) } }
+      );
+    }
+    throw error;
+  }
+};
 
 const requireAuth = asyncRoute(async (req, res, next) => {
   if (!req.session.userId) {
@@ -632,10 +747,18 @@ app.get("/api/intermediate/materials", asyncRoute(async (req, res) => {
   const recentJobs = materialIds.length
     ? await OcrJob.find({ materialId: { $in: materialIds } }).sort({ createdAt: -1 }).select("materialId status studyPackStatus").lean()
     : [];
+  const recentPdfPacks = materialIds.length
+    ? await PdfStudyPack.find({ materialId: { $in: materialIds } }).sort({ createdAt: -1 }).lean()
+    : [];
   const latestJobByMaterial = new Map();
   for (const job of recentJobs) {
     const materialId = job.materialId.toString();
     if (!latestJobByMaterial.has(materialId)) latestJobByMaterial.set(materialId, job);
+  }
+  const latestPdfPackByMaterial = new Map();
+  for (const pack of recentPdfPacks) {
+    const materialId = pack.materialId.toString();
+    if (!latestPdfPackByMaterial.has(materialId)) latestPdfPackByMaterial.set(materialId, pack);
   }
   const verifiedJobIds = [...latestJobByMaterial.values()]
     .filter((job) => job.status === "verified")
@@ -644,13 +767,27 @@ app.get("/api/intermediate/materials", asyncRoute(async (req, res) => {
     ? await LearningContent.find({ jobId: { $in: verifiedJobIds } }).select("jobId").lean()
     : [];
   const generatedJobIds = new Set(generatedJobs.map((item) => item.jobId.toString()));
+  const rawMaterialById = new Map(list.map((material) => [material._id.toString(), material]));
 
   res.json({
     items: pageItems.map((material) => {
       const job = latestJobByMaterial.get(material.id);
-      if (!job || job.status !== "verified") return { ...material, studyPackStatus: "unavailable" };
+      const rawMaterial = rawMaterialById.get(material.id);
+      const pdfPack = latestPdfPackByMaterial.get(material.id);
+      if (pdfPack && new Date(pdfPack.materialVersion).getTime() === rawMaterial.updatedAt.getTime()) {
+        const studyPackStatus = pdfPack.status === "completed" ? "generated" : pdfPack.status;
+        return { ...material, studyPackStatus };
+      }
+      if (job?.status !== "verified") {
+        return { ...material, studyPackStatus: material.canGenerateTextStudyPack ? "ready" : "unavailable" };
+      }
       if (generatedJobIds.has(job._id.toString())) return { ...material, studyPackStatus: "generated" };
-      return { ...material, studyPackStatus: job.studyPackStatus === "generating" ? "generating" : job.studyPackStatus === "failed" ? "failed" : "ready" };
+      return {
+        ...material,
+        studyPackStatus: material.canGenerateTextStudyPack
+          ? "ready"
+          : job.studyPackStatus === "generating" ? "generating" : job.studyPackStatus === "failed" ? "failed" : "ready"
+      };
     }),
     page,
     totalPages,
@@ -662,16 +799,19 @@ app.get("/api/intermediate/materials", asyncRoute(async (req, res) => {
 }));
 
 app.get("/api/intermediate/study-packs", asyncRoute(async (req, res) => {
-  const packs = await LearningContent.find().sort({ createdAt: -1 }).limit(100).lean();
-  if (!packs.length) return res.json({ items: [] });
+  const [ocrPacks, pdfPacks] = await Promise.all([
+    LearningContent.find().sort({ createdAt: -1 }).limit(100).lean(),
+    PdfStudyPack.find({ status: "completed" }).sort({ createdAt: -1 }).limit(100).lean()
+  ]);
+  if (!ocrPacks.length && !pdfPacks.length) return res.json({ items: [] });
 
-  const materialIds = [...new Set(packs.map((pack) => pack.materialId.toString()))];
+  const materialIds = [...new Set([...ocrPacks, ...pdfPacks].map((pack) => pack.materialId.toString()))];
   const [materialsForPacks, recentJobs] = await Promise.all([
     Material.find({
       _id: { $in: materialIds },
       module: "pakistan-intermediate",
       status: "approved"
-    }).select("title board grade subject chapter topic status module").lean(),
+    }).select("title board grade subject chapter topic status module updatedAt").lean(),
     OcrJob.find({ materialId: { $in: materialIds } }).sort({ createdAt: -1 }).select("materialId status").lean()
   ]);
   const approvedById = new Map(materialsForPacks.map((material) => [material._id.toString(), material]));
@@ -681,15 +821,28 @@ app.get("/api/intermediate/study-packs", asyncRoute(async (req, res) => {
     if (!latestJobByMaterial.has(materialId)) latestJobByMaterial.set(materialId, job);
   }
 
-  res.json({
-    items: packs
-      .filter((pack) => {
+  const validOcrPacks = ocrPacks
+    .filter((pack) => {
         const materialId = pack.materialId.toString();
         return approvedById.has(materialId)
           && latestJobByMaterial.get(materialId)?._id.toString() === pack.jobId.toString()
           && latestJobByMaterial.get(materialId)?.status === "verified";
-      })
-      .map((pack) => learningContentView(pack, approvedById.get(pack.materialId.toString())))
+    })
+    .map((pack) => ({ pack, sourceType: "ocr" }));
+  const validPdfPacks = pdfPacks
+    .filter((pack) => {
+      const material = approvedById.get(pack.materialId.toString());
+      return material && new Date(pack.materialVersion).getTime() === material.updatedAt.getTime();
+    })
+    .map((pack) => ({ pack, sourceType: "pdf-text" }));
+  const newestPackByMaterial = new Map();
+  for (const item of [...validOcrPacks, ...validPdfPacks].sort((a, b) => b.pack.createdAt - a.pack.createdAt)) {
+    const materialId = item.pack.materialId.toString();
+    if (!newestPackByMaterial.has(materialId)) newestPackByMaterial.set(materialId, item);
+  }
+  res.json({
+    items: [...newestPackByMaterial.values()].map(({ pack, sourceType }) =>
+      learningContentView(pack, approvedById.get(pack.materialId.toString()), sourceType))
   });
 }));
 
@@ -703,6 +856,24 @@ app.post("/api/intermediate/materials/:id/study-pack", requireAuth, asyncRoute(a
     status: "approved"
   }).lean();
   if (!material) return res.status(404).json({ error: "Approved intermediate material not found." });
+
+  if (isUploadedPdf(material)) {
+    try {
+      const { pack, created } = await generatePdfStudyPack(material, req.user);
+      return res.status(created ? 201 : 200).json(learningContentView(pack, material, "pdf-text"));
+    } catch (error) {
+      if (error.code === "NO_SELECTABLE_PDF_TEXT") {
+        // Continue to the verified OCR path below for scanned PDFs.
+      } else if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+      else {
+        console.error(`PDF study pack generation failed for material ${material._id}:`, error);
+        return res.status(500).json({ error: "Study content could not be generated or saved. Please try again." });
+      }
+    }
+  }
+  if (!material.storedFileName && material.resourceUrl) {
+    return res.status(422).json({ error: "Study packs currently support uploaded PDFs, not PDF links." });
+  }
 
   const job = await OcrJob.findOne({ materialId: material._id }).sort({ createdAt: -1 });
   if (!job || job.status !== "verified") {
@@ -789,6 +960,55 @@ app.post("/api/intermediate/materials/:id/study-pack", requireAuth, asyncRoute(a
   }
 }));
 
+app.post("/api/intermediate/study-packs/:id/questions/:questionIndex/check", asyncRoute(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(404).json({ error: "Study pack not found." });
+  }
+  const questionIndex = Number(req.params.questionIndex);
+  if (!Number.isInteger(questionIndex) || questionIndex < 0) {
+    return res.status(400).json({ error: "Invalid question index." });
+  }
+  if (!Number.isInteger(req.body?.choice) || req.body.choice < 0 || req.body.choice > 3) {
+    return res.status(400).json({ error: "Choose one of the four answer options." });
+  }
+  const sourceType = req.body.sourceType;
+  if (!["ocr", "pdf-text"].includes(sourceType)) {
+    return res.status(400).json({ error: "Invalid study-pack source." });
+  }
+
+  let pack;
+  let material;
+  if (sourceType === "pdf-text") {
+    pack = await PdfStudyPack.findOne({ _id: req.params.id, status: "completed" }).lean();
+    if (!pack) return res.status(404).json({ error: "Study pack not found." });
+    material = await Material.findOne({
+      _id: pack.materialId,
+      module: "pakistan-intermediate",
+      status: "approved"
+    }).select("updatedAt").lean();
+    if (!material || material.updatedAt.getTime() !== new Date(pack.materialVersion).getTime()) {
+      return res.status(404).json({ error: "Study pack not found." });
+    }
+  } else {
+    pack = await LearningContent.findById(req.params.id).lean();
+    if (!pack) return res.status(404).json({ error: "Study pack not found." });
+    material = await Material.findOne({
+      _id: pack.materialId,
+      module: "pakistan-intermediate",
+      status: "approved"
+    }).select("title board grade subject chapter topic").lean();
+    const latestJob = await OcrJob.findOne({ materialId: pack.materialId }).sort({ createdAt: -1 }).select("_id status").lean();
+    if (!material || latestJob?.status !== "verified" || latestJob._id.toString() !== pack.jobId.toString()) {
+      return res.status(404).json({ error: "Study pack not found." });
+    }
+  }
+
+  const questions = sourceType === "pdf-text" ? pack.content?.questions : pack.questions;
+  const question = questions?.[questionIndex];
+  if (!question) return res.status(404).json({ error: "Question not found." });
+  res.json(studyPackResponse.answerQuestion(question, req.body.choice));
+}));
+
 app.get("/api/my/materials", requireAuth, asyncRoute(async (req, res) => {
   const list = await Material.find({ uploadedBy: req.user._id }).populate("uploadedBy", "name").sort({ updatedAt: -1 });
   res.json(list.map(materialView));
@@ -856,7 +1076,10 @@ app.patch("/api/materials/:id", requireAuth, uploadFile.single("file"), asyncRou
     { materialId: material._id, status: { $in: ["needs-review", "completed", "verified", "failed"] } },
     { $set: { status: "stale" }, $unset: { activeMaterialId: "" } }
   );
-  await LearningContent.deleteMany({ materialId: material._id });
+  await Promise.all([
+    LearningContent.deleteMany({ materialId: material._id }),
+    PdfStudyPack.deleteMany({ materialId: material._id })
+  ]);
   if ((req.file || value.resourceUrl) && previousFile) await fs.promises.unlink(path.join(uploadsDirectory, previousFile)).catch(() => {});
   res.json(materialView(await material.populate("uploadedBy", "name email")));
 }));
@@ -879,7 +1102,10 @@ app.delete("/api/materials/:id", requireAuth, asyncRoute(async (req, res) => {
   const ocrJobs = await OcrJob.find({ materialId: material._id }).select("_id").lean();
   await OcrPage.deleteMany({ jobId: { $in: ocrJobs.map((job) => job._id) } });
   await OcrJob.deleteMany({ materialId: material._id });
-  await LearningContent.deleteMany({ materialId: material._id });
+  await Promise.all([
+    LearningContent.deleteMany({ materialId: material._id }),
+    PdfStudyPack.deleteMany({ materialId: material._id })
+  ]);
   await material.deleteOne();
   res.status(204).end();
 }));
@@ -1305,12 +1531,17 @@ async function start() {
     OcrJob.init(),
     OcrPage.init(),
     LearningContent.init(),
+    PdfStudyPack.init(),
     Subject.init()
   ]);
   await OcrJob.updateMany({ status: "processing" }, { $set: { status: "queued" } });
   await OcrJob.updateMany(
     { status: "verified", studyPackStatus: "generating" },
     { $set: { studyPackStatus: "failed" } }
+  );
+  await PdfStudyPack.updateMany(
+    { status: "generating" },
+    { $set: { status: "failed", error: "Generation was interrupted. Try again." } }
   );
   await Promise.all(subjects.map((subject) => Subject.updateOne(
     { id: subject.id },

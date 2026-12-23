@@ -18,7 +18,7 @@ Study Flow is a learning-material sharing and practice project. It is not a reta
 
 - Node.js 18 or newer
 - A reachable MongoDB Atlas cluster (or another MongoDB deployment)
-- Python 3 and the optional Pix2Text dependencies to run local scientific OCR
+- Python 3.11 and the optional Pix2Text dependencies for local scientific OCR
 
 ### Configure MongoDB
 
@@ -32,21 +32,21 @@ The server also needs `SESSION_SECRET` (at least 32 characters), `ADMIN_EMAIL`, 
 
 ### Optional local OCR setup
 
-Scientific OCR runs locally through the open-source Pix2Text package; it does not send files to Mathpix or another hosted OCR provider. To enable it, create a Python environment and install the optional dependencies:
+Scientific OCR runs locally through the open-source Pix2Text package; files are not sent to an OCR provider. Create a Python 3.11 environment and install the optional dependencies:
 
 ```powershell
 cd server
-py -m venv .venv-ocr
-.\.venv-ocr\Scripts\python -m pip install -r requirements-ocr.txt
+py -3.11 -m venv .venv-ocr\python311
+.\.venv-ocr\python311\Scripts\python.exe -m pip install -r requirements-ocr.txt
 ```
 
-Set `OCR_PYTHON_COMMAND` in `server/.env` to the environment's Python executable, for example `C:\Html stuff\Mids lab\server\.venv-ocr\Scripts\python.exe`. On its first run, Pix2Text downloads its open-source model files. Local OCR runs on CPU (without GPU acceleration) and accepts PDFs up to 200 pages by default; change `OCR_MAX_PAGES` to adjust the cap.
+Set `OCR_PYTHON_COMMAND` in `server/.env` to the environment's Python executable, for example `C:\path\to\Study Flow\server\.venv-ocr\python311\Scripts\python.exe`. On its first run, Pix2Text downloads its open-source model files. Local OCR runs on CPU (without GPU acceleration) and accepts PDFs up to 200 pages by default; change `OCR_MAX_PAGES` to adjust the cap.
 
 ### Groq study notes and quizzes
 
 Set `API_Key` in `server/.env` to your Groq API key. The server also accepts `GROQ_API_KEY`; `GROQ_MODEL` optionally selects a model and defaults to `openai/gpt-oss-20b`. Keep the actual key private; `server/.env.example` contains only a placeholder. Groq usage may incur charges under your account.
 
-After an administrator verifies every OCR page for an approved Pakistan Intermediate resource, a signed-in user can generate a study pack from the Help Guide. Groq receives the verified OCR text and course metadata. The generated notes and quiz are saved and shared with all users. Generation is limited to once per verified OCR version, requires at most 40,000 characters of source text, and does not run automatically during upload. AI output can be inaccurate; students should compare it with the source.
+For an approved, uploaded Pakistan Intermediate PDF with selectable text, a signed-in user can generate a shared study pack from the Help Guide without OCR. The server extracts the text locally with PDF.js and sends the extracted text and course metadata to Groq; the PDF itself is not sent. If no selectable text is found, the same action can use the existing OCR results after an administrator has verified every page. PDF links are not supported by these generation paths. Generation is limited to 200 pages and 40,000 characters of source text and does not run automatically during upload. AI output can be inaccurate; students should compare it with the source.
 
 ### Run the API and website
 
@@ -104,7 +104,7 @@ Use the **Module** selector to switch between the existing Study Flow library an
 - The separate guide is designed for Pakistani intermediate students in classes XI and XII. Filter approved resources by board, class, study group, and subject.
 - Boards and subjects are flexible: contributors can enter board and subject names, so the module is not limited to one province or examination board.
 - Registered users can submit notes, past papers, slides, and other resources. Submissions remain private until an administrator approves them; owners can manage them in **My Catalogue**.
-- Scanned PDFs and page photos can be uploaded and shared as files. OCR is a separate administrator action; verified OCR text can be used to generate shared AI notes and quizzes from the Help Guide.
+- Uploaded PDFs with selectable text can be used to generate shared AI notes and quizzes after approval. For scanned PDFs and page photos, an administrator can run Scientific OCR and verify its results before generating a study pack. In the searchable-PDF path, extracted text is sent to Groq; the original PDF is not.
 
 ### Register and log in
 
@@ -138,9 +138,9 @@ The review page is hidden from normal users, and the API also checks the adminis
 
 Administrators can also add subjects from the Admin Review page. Enter a subject name and, optionally, comma-separated topics. The new subject is saved in MongoDB and appears in the Library filters, material forms, Practice selector, and Dashboard. New subjects can collect and track submitted materials immediately; quiz questions are still maintained in `server/data/questions.json`.
 
-The **Scientific OCR** tab lists approved uploaded PDFs and images. An administrator can start OCR per file, inspect the stored page images and extracted text/LaTeX, correct results, and mark pages verified. Every page must be checked before its content can be used as quiz source; formula blocks and low-confidence blocks are highlighted. Finished or failed OCR jobs can be deleted from the job list; deleting a job also removes its saved page results and any study pack generated from it. OCR scores are model confidence signals, not proof that an equation is mathematically correct; handwriting support is best-effort and must be checked against the source.
+The **Scientific OCR** tab lists approved uploaded PDFs and images. An administrator can start OCR per file, inspect stored page images and extracted text/LaTeX, correct results, and mark pages verified. Every page must be checked before its content can be used as quiz source; formula blocks and low-confidence blocks are highlighted. Finished or failed OCR jobs can be deleted from the job list; deleting a job also removes its saved page results and any study pack generated from it. OCR scores are model confidence signals, not proof that an equation is mathematically correct; handwriting support is best-effort and must be checked against the source.
 
-Verified OCR text and LaTeX are stored with the material's board, class, subject, chapter, and topic metadata. From the Help Guide, a signed-in user can ask Groq to create one shared study pack for a fully verified source version. It includes notes, key points, and a multiple-choice quiz; it does not modify the existing quiz bank. A changed material or newer OCR run makes a previous pack unavailable.
+Verified OCR text and LaTeX are stored with the material's board, class, subject, chapter, and topic metadata. From the Help Guide, a signed-in user can ask Groq to create one shared study pack for a fully verified source version. It includes notes, key points, and a multiple-choice quiz; it does not modify the existing quiz bank. A changed material or newer OCR run makes a previous OCR-backed pack unavailable.
 
 ## Submission and review workflow
 
@@ -187,9 +187,9 @@ The local administrator email/password are configured in the private `server/.en
 | `POST` | `/api/materials` | Session | Submit a pending material |
 | `GET` | `/api/intermediate/materials` | Public | List and filter approved Pakistan Intermediate materials |
 | `POST` | `/api/intermediate/materials` | Session | Submit a Pakistan Intermediate material for review |
-| `GET` | `/api/intermediate/study-packs` | Public | List generated packs for currently approved and verified resources |
-| `POST` | `/api/intermediate/materials/:id/study-pack` | Session | Generate or retrieve the shared study pack for a verified resource |
-| `POST` | `/api/intermediate/study-packs/:id/questions/:questionIndex/check` | Public | Check one answer without exposing quiz answers in the pack response |
+| `GET` | `/api/intermediate/study-packs` | Public | List current packs for approved resources |
+| `POST` | `/api/intermediate/materials/:id/study-pack` | Session | Generate or retrieve a pack from an approved uploaded searchable PDF or a verified OCR source |
+| `POST` | `/api/intermediate/study-packs/:id/questions/:questionIndex/check` | Public | Check one answer using the pack's `sourceType`; answers are omitted from pack responses |
 | `GET` | `/api/my/materials` | Session | List the current user's submissions |
 | `PATCH` | `/api/materials/:id` | Owner or admin | Edit; resets status to pending |
 | `DELETE` | `/api/materials/:id` | Owner or admin | Delete a material |
@@ -213,6 +213,6 @@ Private requests without a valid login return `401`; logged-in users without per
 - **Local OCR runtime not found:** install `server/requirements-ocr.txt` in a Python environment and set `OCR_PYTHON_COMMAND` in `server/.env`.
 - **First OCR run is slow:** Pix2Text downloads its open-source model files on first use; subsequent OCR runs reuse them.
 - **OCR result needs checking:** every page requires an administrator's verification; formula blocks and low-confidence text are intentionally highlighted. Compare them with the stored source page image.
-- **Study pack generation is unavailable:** confirm `API_Key` (or `GROQ_API_KEY`) and optionally `GROQ_MODEL` are set in `server/.env`, restart the server, and ensure the latest OCR version is fully verified.
+- **Study pack generation is unavailable:** confirm `API_Key` (or `GROQ_API_KEY`) and optionally `GROQ_MODEL` are set in `server/.env`, restart the server, and use an approved uploaded PDF with selectable text. Scanned/image-only PDFs and PDF links are not supported by the current no-OCR path.
 - **Admin page is missing:** log out and back in as the configured administrator. Public registration cannot create admin accounts.
 - **A submission isn't in the public Library:** check its status in My Catalogue. Only approved materials are public.

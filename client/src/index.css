@@ -1,6 +1,86 @@
-@import url("https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;500&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&family=Noto+Nastaliq+Urdu:wght@400;500&display=swap");
 @import "tailwindcss";
 
-.font-urdu {
-  font-family: "Noto Nastaliq Urdu", serif;
+:root {
+  font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  color: #182a28;
+  background: #f5f7f4;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  --ink: #182a28;
+  --muted: #687773;
+  --green: #176b57;
+  --line: #e1e9e4;
 }
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease, box-shadow 150ms ease; }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { cursor: not-allowed; }
+a { color: inherit; }
+h1, h2, h3, h4, h5 { font-family: Manrope, "DM Sans", sans-serif; letter-spacing: -0.025em; color: var(--ink); }
+.font-urdu { font-family: "Noto Nastaliq Urdu", serif; }
+
+#root { min-height: 100vh; }
+.app-shell { min-height: 100vh; background: radial-gradient(ellipse at 50% -260px, #d8eee4 0, transparent 620px), #f5f7f4; }
+.app-header { background: rgba(255,255,255,.94); border-bottom: 1px solid #e4ebe6; box-shadow: 0 5px 24px rgba(35,62,53,.035); }
+.header-inner { max-width: 1160px; margin: 0 auto; padding: 16px 24px 13px; }
+.brand-mark { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 13px; color: white; background: linear-gradient(145deg,#21866d,#125d4c); box-shadow: 0 5px 12px rgba(23,107,87,.2); }
+.brand-title { font-family: Manrope, sans-serif; font-size: 18px; font-weight: 800; letter-spacing: -.045em; color: #173b32; }
+.brand-caption { margin-top: 1px; color: #82908b; font-size: 11px; letter-spacing: .045em; }
+.top-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.module-select { border: 1px solid #dce7e0; border-radius: 10px; background: #f8faf8; color: #29483f; padding: 9px 32px 9px 12px; font-size: 13px; font-weight: 600; }
+.main-nav { display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid #e7ede9; border-radius: 13px; background: #f7f9f7; }
+.main-nav button { border: 0; border-radius: 9px; padding: 8px 12px; color: #66746f; font-size: 13px; font-weight: 600; background: transparent; }
+.main-nav button:hover { color: #176b57; background: #edf4ef; }
+.main-nav button[aria-current="page"] { color: #145b4a; background: white; box-shadow: 0 2px 7px rgba(30,61,50,.1); }
+.header-action { border: 1px solid #d9e5de; border-radius: 10px; padding: 8px 13px; color: #37554b; background: white; font-size: 13px; font-weight: 600; }
+.header-action:hover { background: #f1f7f3; }
+.header-action.primary { border-color: #176b57; color: white; background: #176b57; }
+.header-action.primary:hover { background: #105743; }
+.content-wrap { max-width: 1160px; padding: 34px 24px 56px; }
+.app-shell > header { background: rgba(255,255,255,.94); color: var(--ink); border-bottom: 1px solid #e4ebe6; box-shadow: 0 5px 24px rgba(35,62,53,.035); }
+.app-shell > header > div { max-width: 1160px; padding: 15px 24px; }
+.app-shell > header h1 { display: flex; align-items: center; gap: 12px; color: #173b32; font-family: Manrope,sans-serif; font-size: 19px; letter-spacing: -.04em; }
+.app-shell > header h1::before { content: ""; display: inline-block; width: 35px; height: 35px; border-radius: 12px; background: #176b57; box-shadow: inset 0 0 0 9px rgba(255,255,255,.12); }
+.app-shell > header label { color: #64736d; }
+.app-shell > header select { background: #f8faf8; color: #29483f; border-color: #dce7e0; }
+.app-shell > header nav { padding: 4px; border: 1px solid #e7ede9; border-radius: 13px; background: #f7f9f7; }
+.app-shell > header nav button { border: 0; border-radius: 9px; padding: 8px 12px; color: #66746f; font-size: 13px; }
+.app-shell > header nav button:hover { color: #176b57; background: #edf4ef; }
+.app-shell > header nav button.bg-white { color: #145b4a; background: white; box-shadow: 0 2px 7px rgba(30,61,50,.1); }
+.app-shell > header > div > div > div:last-child button { border-radius: 10px; }
+.app-shell > header button.border-indigo-300 { border-color: #d9e5de; color: #37554b; background: white; }
+.app-shell > header button.border-indigo-300:hover { background: #f1f7f3; }
+.app-shell > header button.bg-white { color: white; background: #176b57; }
+.app-shell > header button.bg-white:hover { background: #105743; }
+.content-wrap > section { animation: rise-in 260ms ease-out both; }
+@keyframes rise-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Keep the existing Tailwind layouts while giving their panels and controls a shared finish. */
+article, aside, form.rounded-xl, section.rounded-xl { border-color: var(--line) !important; border-radius: 16px !important; box-shadow: 0 4px 16px rgba(32,59,49,.045) !important; }
+input:not([type="checkbox"]):not([type="radio"]), select, textarea { border-color: #dce6df; border-radius: 10px; background-color: #fff; color: #233a33; }
+input:focus, select:focus, textarea:focus { outline: 3px solid rgba(33,134,109,.14); border-color: #4b9b81; }
+button.bg-indigo-600, a.bg-indigo-600 { background-color: #176b57; }
+button.bg-indigo-600:hover, a.bg-indigo-600:hover { background-color: #105743; }
+.bg-indigo-100 { background-color: #e4f2e9; }
+.text-indigo-700, .text-indigo-600 { color: #176b57; }
+.border-slate-200, .border-slate-300 { border-color: var(--line); }
+.bg-slate-50 { background-color: #f7f9f7; }
+article:hover { border-color: #c8dbd0 !important; }
+@media (max-width: 760px) {
+  .header-inner { padding: 14px 16px; }
+  .header-row { align-items: flex-start; }
+  .top-controls { justify-content: flex-start; }
+  .main-nav { order: 3; width: 100%; overflow-x: auto; }
+  .main-nav button { flex: 0 0 auto; }
+  .content-wrap { padding: 25px 16px 40px; }
+  .app-shell > header > div { padding: 14px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
