@@ -10,6 +10,17 @@ const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const crypto = require("crypto");
 const multer = require("multer");
+const {
+  createCorsMiddleware,
+  createHelmetMiddleware,
+  createMongoSanitizeMiddleware,
+  createAuthRateLimiter,
+  validateRequest,
+  authSchemas,
+  subjectSchemas,
+  rejectSchema,
+  createGlobalSafeErrorHandler
+} = require("./security/middleware.js");
 const ocrProvider = require("./ocr/pix2text.js");
 const groqProvider = require("./ai/groq.js");
 const pdfTextProvider = require("./ai/pdf-text.js");
@@ -54,14 +65,15 @@ const uploadFile = multer({
 });
 
 const app = express();
+const isTestEnv = process.env.NODE_ENV === "test";
 const mongoUrl = process.env.MONGODB_URI;
-const sessionSecret = process.env.SESSION_SECRET;
+const sessionSecret = process.env.SESSION_SECRET || (isTestEnv ? "test-session-secret-at-least-32-characters-long" : "");
 const intermediateGroups = ["Pre-Medical", "Pre-Engineering", "ICS", "I.Com", "FA", "General Science", "Other"];
 
-if (!mongoUrl) {
+if (!isTestEnv && !mongoUrl) {
   throw new Error("MONGODB_URI must be set in the server environment");
 }
-if (/<(?:db_username|db_password|cluster-host)>/.test(mongoUrl)) {
+if (mongoUrl && /<(?:db_username|db_password|cluster-host)>/.test(mongoUrl)) {
   throw new Error("Replace the MongoDB Atlas placeholders in server/.env with your Atlas database username, password, and cluster host.");
 }
 if (!sessionSecret || sessionSecret.length < 32) {
@@ -69,23 +81,22 @@ if (!sessionSecret || sessionSecret.length < 32) {
 }
 
 app.set("trust proxy", 1);
-app.use(cors({
-  origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
-  credentials: true
-}));
-app.use(express.json({ limit: "1mb" }));
+app.use(createHelmetMiddleware());
+app.use(createCorsMiddleware());
+app.use(express.json({ limit: "100kb" }));
 app.use((req, res, next) => {
   if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
     req.body = {};
   }
   next();
 });
+app.use(createMongoSanitizeMiddleware());
 app.use(session({
   name: "studyflow.sid",
   secret: sessionSecret,
   resave: false,
   saveUninitialized: false,
-  store: MongoStore.create({ mongoUrl, collectionName: "sessions" }),
+  ...(mongoUrl ? { store: MongoStore.create({ mongoUrl, collectionName: "sessions" }) } : {}),
   cookie: {
     httpOnly: true,
     sameSite: "lax",
@@ -93,6 +104,7 @@ app.use(session({
     maxAge: 1000 * 60 * 60 * 24 * 7
   }
 }));
+const authRateLimiter = createAuthRateLimiter();
 
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 80 },
@@ -605,20 +617,9 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
   res.json({ user: publicUser(req.user) });
 });
 
-app.post("/api/auth/register", asyncRoute(async (req, res) => {
-  const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
-  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
-  const password = typeof req.body.password === "string" ? req.body.password : "";
+app.post("/api/auth/register", authRateLimiter, validateRequest({ body: authSchemas.register }), asyncRoute(async (req, res) => {
+  const { name, email, password } = req.body;
 
-  if (name.length < 2 || name.length > 80) {
-    return res.status(400).json({ error: "Name must be between 2 and 80 characters." });
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-    return res.status(400).json({ error: "Enter a valid email address." });
-  }
-  if (password.length < 8 || password.length > 72) {
-    return res.status(400).json({ error: "Password must be between 8 and 72 characters." });
-  }
   if (await User.exists({ email })) {
     return res.status(409).json({ error: "An account with this email already exists." });
   }
@@ -633,9 +634,8 @@ app.post("/api/auth/register", asyncRoute(async (req, res) => {
   res.status(201).json({ user: publicUser(user) });
 }));
 
-app.post("/api/auth/login", asyncRoute(async (req, res) => {
-  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
-  const password = typeof req.body.password === "string" ? req.body.password : "";
+app.post("/api/auth/login", authRateLimiter, validateRequest({ body: authSchemas.login }), asyncRoute(async (req, res) => {
+  const { email, password } = req.body;
   const user = await User.findOne({ email }).select("+passwordHash");
   if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
     return res.status(401).json({ error: "Email or password is incorrect." });
@@ -663,17 +663,9 @@ app.get("/api/subjects", asyncRoute(async (req, res) => {
   res.json(list.map(({ _id, __v, ...subject }) => subject));
 }));
 
-app.post("/api/admin/subjects", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
-  const topicNames = Array.isArray(req.body.topics)
-    ? req.body.topics.map((topic) => typeof topic === "string" ? topic.trim() : "").filter(Boolean)
-    : [];
-  if (name.length < 2 || name.length > 100) {
-    return res.status(400).json({ error: "Subject name must be between 2 and 100 characters." });
-  }
-  if (topicNames.length > 30 || topicNames.some((topic) => topic.length > 100)) {
-    return res.status(400).json({ error: "Add up to 30 topics, each 100 characters or fewer." });
-  }
+app.post("/api/admin/subjects", requireAuth, requireAdmin, validateRequest({ body: subjectSchemas.create }), asyncRoute(async (req, res) => {
+  const name = req.body.name;
+  const topicNames = req.body.topics.filter(Boolean);
   const duplicate = await Subject.find().select("name").lean();
   if (duplicate.some((subject) => subject.name.toLowerCase() === name.toLowerCase())) {
     return res.status(409).json({ error: "A subject with this name already exists." });
@@ -689,8 +681,8 @@ app.post("/api/admin/subjects", requireAuth, requireAdmin, asyncRoute(async (req
   res.status(201).json({ id: subject.id, name: subject.name, topics: subject.topics });
 }));
 
-app.get("/api/subjects/:id", asyncRoute(async (req, res) => {
-  const subject = await Subject.findOne({ id: Number(req.params.id) }).lean();
+app.get("/api/subjects/:id", validateRequest({ params: subjectSchemas.idParam }), asyncRoute(async (req, res) => {
+  const subject = await Subject.findOne({ id: req.params.id }).lean();
   if (!subject) {
     return res.status(404).json({ error: "Subject not found" });
   }
@@ -703,11 +695,15 @@ app.get("/api/materials", asyncRoute(async (req, res) => {
   const page = toPositiveInt(req.query.page, 1);
   const query = { status: "approved", module: { $ne: "pakistan-intermediate" } };
 
-  if (req.query.subjectId) {
-    if (!findSubject(req.query.subjectId)) {
+  if (req.query.subjectId !== undefined && req.query.subjectId !== "") {
+    const subjectId = Number(req.query.subjectId);
+    if (!Number.isInteger(subjectId) || subjectId <= 0) {
+      return res.status(400).json({ error: "Invalid subject identifier." });
+    }
+    if (!findSubject(subjectId)) {
       return res.status(404).json({ error: "Subject not found" });
     }
-    query.subjectId = Number(req.query.subjectId);
+    query.subjectId = subjectId;
   }
 
   const list = (await Material.find(query).populate("uploadedBy", "name").sort({ createdAt: 1 })).map(materialView);
@@ -727,8 +723,24 @@ app.get("/api/intermediate/materials", asyncRoute(async (req, res) => {
   const page = toPositiveInt(req.query.page, 1);
   const query = { module: "pakistan-intermediate", status: "approved" };
   for (const field of ["board", "grade", "studyGroup", "subject"]) {
-    if (typeof req.query[field] === "string" && req.query[field].trim()) {
-      query[field] = req.query[field].trim();
+    const raw = req.query[field];
+    if (raw !== undefined && raw !== "") {
+      if (typeof raw !== "string") {
+        return res.status(400).json({ error: `Invalid ${field} filter.` });
+      }
+      const trimmed = raw.trim();
+      if (trimmed.length > 120) {
+        return res.status(400).json({ error: `Invalid ${field} filter.` });
+      }
+      if (field === "grade" && !["11", "12"].includes(trimmed)) {
+        return res.status(400).json({ error: "Grade filter must be 11 or 12." });
+      }
+      if (field === "studyGroup" && !intermediateGroups.includes(trimmed)) {
+        return res.status(400).json({ error: "Invalid study group filter." });
+      }
+      if (trimmed) {
+        query[field] = trimmed;
+      }
     }
   }
 
@@ -1388,14 +1400,11 @@ app.patch("/api/admin/materials/:id/approve", requireAuth, requireAdmin, asyncRo
   res.json(materialView(await material.populate("uploadedBy", "name email")));
 }));
 
-app.patch("/api/admin/materials/:id/reject", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+app.patch("/api/admin/materials/:id/reject", requireAuth, requireAdmin, validateRequest({ body: rejectSchema }), asyncRoute(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) {
     return res.status(404).json({ error: "Material not found." });
   }
-  const reason = typeof req.body.reason === "string" ? req.body.reason.trim() : "";
-  if (reason.length < 5 || reason.length > 500) {
-    return res.status(400).json({ error: "A rejection reason of 5 to 500 characters is required." });
-  }
+  const { reason } = req.body;
   const material = await Material.findById(req.params.id);
   if (!material) {
     return res.status(404).json({ error: "Material not found." });
@@ -1422,16 +1431,21 @@ app.get("/api/materials/:id/file", asyncRoute(async (req, res) => {
       return res.status(403).json({ error: "You do not have access to this file." });
     }
   }
-  res.download(path.join(uploadsDirectory, material.storedFileName), material.fileName || "study-material.pdf");
+  const safeStoredFileName = path.basename(material.storedFileName);
+  res.download(path.join(uploadsDirectory, safeStoredFileName), path.basename(material.fileName || "study-material.pdf"));
 }));
 
 app.get("/api/quiz", (req, res) => {
-  if (!findSubject(req.query.subjectId)) {
+  const subjectId = Number(req.query.subjectId);
+  if (!Number.isInteger(subjectId) || subjectId <= 0) {
+    return res.status(400).json({ error: "Invalid subject identifier." });
+  }
+  if (!findSubject(subjectId)) {
     return res.status(404).json({ error: "Subject not found" });
   }
   const count = Math.min(toPositiveInt(req.query.count, 5), 10);
   const picked = questions
-    .filter((question) => question.subjectId === Number(req.query.subjectId))
+    .filter((question) => question.subjectId === subjectId)
     .sort(() => Math.random() - 0.5)
     .slice(0, count)
     .map(({ id, topicId, question, options }) => ({ id, topicId, question, options }));
@@ -1442,7 +1456,11 @@ app.get("/api/quiz", (req, res) => {
 });
 
 app.get("/api/questions/:id/check", (req, res) => {
-  const question = questions.find((item) => item.id === Number(req.params.id));
+  const questionId = Number(req.params.id);
+  if (!Number.isInteger(questionId) || questionId <= 0) {
+    return res.status(400).json({ error: "Invalid question identifier." });
+  }
+  const question = questions.find((item) => item.id === questionId);
   if (!question) {
     return res.status(404).json({ error: "Question not found" });
   }
@@ -1458,23 +1476,7 @@ app.get("/api/questions/:id/check", (req, res) => {
 });
 
 app.use((req, res) => res.status(404).json({ error: "Route not found" }));
-app.use((error, req, res, next) => {
-  console.error(error);
-  if (error instanceof multer.MulterError) {
-    const message = error.code === "LIMIT_FILE_SIZE" ? "Files must be 20 MB or smaller." : "Upload one file at a time.";
-    return res.status(400).json({ error: message });
-  }
-  if (error.message === uploadTypeError) {
-    return res.status(400).json({ error: uploadTypeError });
-  }
-  if (error.code === 11000) {
-    return res.status(409).json({ error: "An account with this email already exists." });
-  }
-  if (error.name === "ValidationError") {
-    return res.status(400).json({ error: "Submitted information is invalid." });
-  }
-  res.status(500).json({ error: "An unexpected server error occurred." });
-});
+app.use(createGlobalSafeErrorHandler({ uploadTypeError, multer }));
 
 async function migrateLegacyMaterials() {
   await Promise.all(materials.map((material) => Material.updateOne(
@@ -1560,7 +1562,11 @@ async function start() {
   });
 }
 
-start().catch((error) => {
-  console.error("Could not start Study Flow API:", error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  start().catch((error) => {
+    console.error("Could not start Study Flow API:", error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { app, start, User, Material, Subject };

@@ -27,6 +27,11 @@ export async function apiRequest(url, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !options.ignoreUnauthorizedEvent && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("studyflow:unauthorized", {
+        detail: { message: body?.error || "Session expired. Please log in again." }
+      }));
+    }
     throw new Error(body?.error || `Request failed (${response.status}).`);
   }
   return body;

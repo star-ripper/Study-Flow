@@ -24,12 +24,36 @@ export default function App() {
 
   useEffect(() => {
     loadSubjects().catch((requestError) => setError(requestError.message));
-    apiRequest("/api/auth/me")
+    apiRequest("/api/auth/me", { ignoreUnauthorizedEvent: true })
       .then((result) => setUser(result.user))
       .catch((requestError) => {
         if (!requestError.message.includes("log in")) setError(requestError.message);
       });
   }, []);
+
+  useEffect(() => {
+    const handleUnauthorized = (event) => {
+      setUser(null);
+      sessionStorage.clear();
+      setTab("Login");
+      setError(event.detail?.message || "Your session expired. Please log in again.");
+    };
+    window.addEventListener("studyflow:unauthorized", handleUnauthorized);
+    return () => window.removeEventListener("studyflow:unauthorized", handleUnauthorized);
+  }, []);
+
+  useEffect(() => {
+    if (tab === "My Catalogue" && !user) {
+      setTab("Login");
+    } else if (tab === "Admin Review") {
+      if (!user) {
+        setTab("Login");
+      } else if (user.role !== "admin") {
+        setTab(module === "study-flow" ? "Library" : "Help Guide");
+        setError("403 Forbidden: Administrator access is required.");
+      }
+    }
+  }, [tab, user, module]);
 
   const authenticate = (authenticatedUser) => {
     setUser(authenticatedUser);
@@ -39,12 +63,14 @@ export default function App() {
 
   const logout = async () => {
     try {
-      await apiRequest("/api/auth/logout", { method: "POST" });
-      setUser(null);
-      setTab(module === "study-flow" ? "Library" : "Help Guide");
-      setError("");
+      await apiRequest("/api/auth/logout", { method: "POST", ignoreUnauthorizedEvent: true });
     } catch (requestError) {
-      setError(requestError.message);
+      // Clear client auth state even if the server session already expired.
+    } finally {
+      setUser(null);
+      sessionStorage.clear();
+      setTab("Login");
+      setError("");
     }
   };
 

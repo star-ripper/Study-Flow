@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "../api.js";
+import { safeUrl } from "../utils/safeUrl.js";
 
 const emptyForm = {
   module: "study-flow",
@@ -59,9 +60,35 @@ export default function MyCatalogue({ subjects }) {
 
   const submit = async (event) => {
     event.preventDefault();
-    setSaving(true);
     setError("");
     setMessage("");
+    const title = form.title.trim();
+    const description = form.description.trim();
+    const resourceUrl = form.resourceUrl.trim();
+    if (title.length < 2 || title.length > 120) {
+      setError("Title must be between 2 and 120 characters.");
+      return;
+    }
+    if (description.length < 5 || description.length > 2000) {
+      setError("Description must be between 5 and 2000 characters.");
+      return;
+    }
+    if (form.module === "study-flow" && !form.subjectId) {
+      setError("Choose a valid subject.");
+      return;
+    }
+    if (resourceUrl) {
+      const validatedUrl = safeUrl(resourceUrl, { allowRelative: false });
+      if (!validatedUrl || !/\.pdf$/i.test(new URL(validatedUrl).pathname)) {
+        setError("Resource links must be HTTPS links to a PDF file.");
+        return;
+      }
+    }
+    if (selectedFile && selectedFile.size > 20 * 1024 * 1024) {
+      setError("Files must be 20 MB or smaller.");
+      return;
+    }
+    setSaving(true);
     try {
       const body = selectedFile ? new FormData() : JSON.stringify(form);
       if (selectedFile) {
@@ -207,7 +234,7 @@ export default function MyCatalogue({ subjects }) {
                   <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusClass[item.status]}`}>{statusLabel[item.status]}</span>
                 </div>
                 <p className="mt-2 text-sm text-slate-600">{item.description}</p>
-                {item.resourceUrl && <a className="mt-2 inline-block text-sm text-indigo-700 underline" href={item.resourceUrl} target="_blank" rel="noreferrer">{item.fileName ? `View ${item.fileName}` : "Open linked PDF"}</a>}
+                {safeUrl(item.resourceUrl) && <a className="mt-2 inline-block text-sm text-indigo-700 underline" href={safeUrl(item.resourceUrl)} target="_blank" rel="noreferrer noopener">{item.fileName ? `View ${item.fileName}` : "Open linked PDF"}</a>}
                 {item.status === "rejected" && <p className="mt-2 rounded-lg bg-red-50 p-2 text-sm text-red-800"><strong>Review note:</strong> {item.rejectionReason}</p>}
                 <div className="mt-3 flex gap-2">
                   <button onClick={() => edit(item)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Edit and resubmit</button>

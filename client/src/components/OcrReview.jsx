@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import katex from "katex";
+import DOMPurify from "dompurify";
 import { apiRequest } from "../api.js";
+import { safeUrl } from "../utils/safeUrl.js";
 import "katex/dist/katex.min.css";
 
 const allowedMathNames = new Set(["sqrt", "abs", "sin", "cos", "tan", "asin", "acos", "atan", "log", "log10", "exp", "pi", "e"]);
@@ -9,7 +11,7 @@ function MathPreview({ latex }) {
   if (!latex) return <p className="text-sm text-slate-500">No LaTeX formula was recognized.</p>;
   try {
     const markup = katex.renderToString(latex, { displayMode: true, throwOnError: false, trust: false });
-    return <div className="overflow-x-auto py-2" dangerouslySetInnerHTML={{ __html: markup }} />;
+    return <div className="overflow-x-auto py-2" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(markup) }} />;
   } catch {
     return <p className="text-sm text-red-700">This formula could not be rendered. Correct its LaTeX before verifying.</p>;
   }
@@ -234,7 +236,7 @@ export default function OcrReview() {
                   {[material.board, material.grade && `Class ${material.grade}`, material.subjectName, material.chapter, material.topic].filter(Boolean).join(" · ")}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {material.resourceUrl && <a href={material.resourceUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">View original</a>}
+                  {safeUrl(material.resourceUrl) && <a href={safeUrl(material.resourceUrl)} target="_blank" rel="noreferrer noopener" className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">View original</a>}
                   <button disabled={workingId === material.id || hasActiveJob(material.id)} onClick={() => startOcr(material)} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
                     {hasActiveJob(material.id) ? "OCR in progress" : workingId === material.id ? "Queueing..." : "Run local OCR"}
                   </button>
@@ -332,7 +334,7 @@ export default function OcrReview() {
                       {page.reviewStatus} · confidence {page.confidenceScore === null ? "unavailable" : `${Math.round(page.confidenceScore * 100)}%`}
                     </span>
                   </div>
-                  <img src={page.imageUrl} alt={`Original uploaded page ${page.pageNumber}`} className="mb-4 max-h-[32rem] w-full rounded-lg border border-slate-200 bg-slate-50 object-contain" />
+                  {safeUrl(page.imageUrl) && <img src={safeUrl(page.imageUrl)} alt={`Original uploaded page ${page.pageNumber}`} className="mb-4 max-h-[32rem] w-full rounded-lg border border-slate-200 bg-slate-50 object-contain" />}
                   {page.blocks.map((block, index) => {
                     const edit = (edits[page.id] || [])[index] || block;
                     return (

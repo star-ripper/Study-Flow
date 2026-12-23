@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import katex from "katex";
+import DOMPurify from "dompurify";
 import { apiRequest } from "../api.js";
+import { safeUrl } from "../utils/safeUrl.js";
 import "katex/dist/katex.min.css";
 
 const studyGroups = ["Pre-Medical", "Pre-Engineering", "ICS", "I.Com", "FA", "General Science", "Other"];
@@ -24,7 +26,7 @@ function StudyText({ children }) {
     if (part.startsWith("$$") && part.endsWith("$$")) {
       try {
         const markup = katex.renderToString(part.slice(2, -2).trim(), { displayMode: true, throwOnError: false, trust: false });
-        return <span key={index} className="block overflow-x-auto py-1" dangerouslySetInnerHTML={{ __html: markup }} />;
+        return <span key={index} className="block overflow-x-auto py-1" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(markup) }} />;
       } catch {
         return <span key={index}>{part}</span>;
       }
@@ -32,7 +34,7 @@ function StudyText({ children }) {
     if (part.startsWith("$") && part.endsWith("$")) {
       try {
         const markup = katex.renderToString(part.slice(1, -1), { throwOnError: false, trust: false });
-        return <span key={index} dangerouslySetInnerHTML={{ __html: markup }} />;
+        return <span key={index} dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(markup) }} />;
       } catch {
         return <span key={index}>{part}</span>;
       }
@@ -221,8 +223,8 @@ export default function IntermediateGuide({ user, onAuthRequired }) {
                 <p className="mt-1 text-sm text-slate-600">{item.subject}</p>
                 <p className="mt-2 text-sm text-slate-600">{item.description}</p>
                 <p className="mt-3 text-xs text-slate-500">Shared by {item.uploader}</p>
-                {item.resourceUrl && (
-                  <a href={item.resourceUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700">
+                {safeUrl(item.resourceUrl) && (
+                  <a href={safeUrl(item.resourceUrl)} target="_blank" rel="noreferrer noopener" className="mt-3 inline-block rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700">
                     {item.fileName ? `Download ${item.fileName}` : "Open PDF"}
                   </a>
                 )}

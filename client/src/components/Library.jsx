@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "../api.js";
+import { safeUrl } from "../utils/safeUrl.js";
 
 export default function Library({ subjects }) {
   const [subjectId, setSubjectId] = useState("");
@@ -61,8 +62,8 @@ export default function Library({ subjects }) {
             <h3 className="font-semibold">{m.title}</h3>
             <p className="mt-1 text-sm text-slate-600">{m.description}</p>
             <p className="mt-3 text-xs text-slate-500">Shared by {m.uploader}</p>
-            {m.resourceUrl && (
-              <a href={m.resourceUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700">
+            {safeUrl(m.resourceUrl) && (
+              <a href={safeUrl(m.resourceUrl)} target="_blank" rel="noreferrer noopener" className="mt-3 inline-block rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700">
                 {m.fileName ? `Download ${m.fileName}` : "Open PDF"}
               </a>
             )}

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../api.js";
+import { safeUrl } from "../utils/safeUrl.js";
 
 const OcrReview = lazy(() => import("./OcrReview.jsx"));
 
@@ -30,9 +31,16 @@ export default function AdminReview({ subjects = [], onSubjectAdded = () => {} }
   useEffect(() => { load(); }, [load]);
 
   const review = async (item, action) => {
-    setWorkingId(item.id);
     setError("");
     setMessage("");
+    if (action === "reject") {
+      const trimmedReason = (reasons[item.id] || "").trim();
+      if (trimmedReason.length < 5 || trimmedReason.length > 500) {
+        setError("Provide a rejection reason between 5 and 500 characters.");
+        return;
+      }
+    }
+    setWorkingId(item.id);
     try {
       await apiRequest(`/api/admin/materials/${item.id}/${action}`, {
         method: "PATCH",
@@ -49,9 +57,19 @@ export default function AdminReview({ subjects = [], onSubjectAdded = () => {} }
 
   const addSubject = async (event) => {
     event.preventDefault();
-    setSavingSubject(true);
     setError("");
     setMessage("");
+    const trimmedSubject = subjectName.trim();
+    const parsedTopics = topicNames.split(",").map((topic) => topic.trim()).filter(Boolean);
+    if (trimmedSubject.length < 2 || trimmedSubject.length > 100) {
+      setError("Subject name must be between 2 and 100 characters.");
+      return;
+    }
+    if (parsedTopics.length > 30 || parsedTopics.some((topic) => topic.length > 100)) {
+      setError("Add up to 30 topics, each 100 characters or fewer.");
+      return;
+    }
+    setSavingSubject(true);
     try {
       await apiRequest("/api/admin/subjects", {
         method: "POST",
@@ -115,7 +133,7 @@ export default function AdminReview({ subjects = [], onSubjectAdded = () => {} }
               <h3 className="font-semibold">{item.title}</h3>
               <p className="mt-1 text-sm text-slate-600">{item.description}</p>
               <p className="mt-3 text-xs text-slate-500">Submitted by {item.owner?.name || "Unknown"} ({item.owner?.email || "no email"})</p>
-              {item.resourceUrl && <a className="mt-2 inline-block text-sm text-indigo-700 underline" href={item.resourceUrl} target="_blank" rel="noreferrer">Review {item.fileName || "linked PDF"}</a>}
+              {safeUrl(item.resourceUrl) && <a className="mt-2 inline-block text-sm text-indigo-700 underline" href={safeUrl(item.resourceUrl)} target="_blank" rel="noreferrer noopener">Review {item.fileName || "linked PDF"}</a>}
               <div className="mt-4 grid gap-2">
                 <button disabled={workingId === item.id} onClick={() => review(item, "approve")} className="rounded-lg bg-green-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">Approve and publish</button>
                 <textarea rows="2" minLength="5" maxLength="500" value={reasons[item.id] || ""} onChange={(e) => setReasons({ ...reasons, [item.id]: e.target.value })} placeholder="Reason required to reject" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />

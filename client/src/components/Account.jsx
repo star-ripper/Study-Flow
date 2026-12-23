@@ -14,6 +14,20 @@ export default function Account({ mode, onAuthenticated, onModeChange }) {
   const submit = async (event) => {
     event.preventDefault();
     setError("");
+    const trimmedName = values.name.trim();
+    const trimmedEmail = values.email.trim().toLowerCase();
+    if (isRegister && (trimmedName.length < 2 || trimmedName.length > 80)) {
+      setError("Name must be between 2 and 80 characters.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail) || trimmedEmail.length > 254) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    if (values.password.length < 8 || values.password.length > 72) {
+      setError("Password must be between 8 and 72 characters.");
+      return;
+    }
     if (isRegister && values.password !== values.confirmation) {
       setError("Passwords do not match.");
       return;
@@ -22,7 +36,11 @@ export default function Account({ mode, onAuthenticated, onModeChange }) {
     try {
       const user = await apiRequest(`/api/auth/${isRegister ? "register" : "login"}`, {
         method: "POST",
-        body: JSON.stringify(values)
+        body: JSON.stringify({
+          ...values,
+          name: trimmedName,
+          email: trimmedEmail
+        })
       });
       onAuthenticated(user.user);
     } catch (requestError) {
